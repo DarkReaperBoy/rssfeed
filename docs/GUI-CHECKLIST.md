@@ -10,6 +10,7 @@ Run against a local static serve of the working tree with generated fixture data
 - [ ] Theme: light, dark, auto — all three; system-preference switch flips auto live; no flash of wrong theme on reload (early script).
 - [ ] Favicon failures (block s2 favicons via DevTools): fallback letter tiles appear, no broken-image icons.
 - [ ] Self-hosted Telegram avatars: TG feed icons load from relative `data/avatars/…` paths (Network panel shows no telesco.pe request for them); a feed whose stored image is an expired token URL still degrades to the fallback chain, never a broken-image icon.
+- [ ] Article ages show day counts past the first week (`8d`, `14d`, `30d`, `45d`, `60d`); no `1w`/`2w`/`1mo` labels. The mark-window slider scale reads `1 day / 7 days / 14 days / 30 days`.
 
 ## Reading flow
 - [ ] Click a row: reader opens on the right; row marked read; badge/sidebar/title counters drop by one; URL becomes `#article/<id>`.
@@ -64,6 +65,8 @@ Run against a local static serve of the working tree with generated fixture data
 
 ## Data refresh
 - [ ] Manual refresh: "Already up to date" when unchanged; "N new articles synced" when new.
+- [ ] Rapid manual refresh clicks (5 in a row): exactly one follow-up sync runs, the button never wedges, and the toast does not stack.
+- [ ] Warm reload: the list paints from the HTTP cache immediately, then the background revalidation updates counts/rows if the published generation changed (no stale view after the revalidation settles).
 - [ ] Simulate failure (DevTools → block `data/index.json`): previous articles stay on screen; no crash toast spam.
 - [ ] Slow network: click a mark action during a slow load → "Still loading" toast, then the action lands.
 - [ ] Last-updated line updates ("Updated just now").

@@ -21,6 +21,7 @@ config.json ──► GitHub Action (hourly) ──► data/*.json on the gh-pag
 - **Folders and feeds** — organize sources into folders; unread badges per feed, folder, and everywhere. Click the ⓘ beside a feed's title for its card: website, raw feed URL, folder, last post, last crawl, and counts.
 - **Zero-maintenance feed entries** — most feeds only need their URL and a folder; the fetcher derives the id and pulls the title, site link, and image from the feed itself. Everything is still overridable in `config.json`.
 - **Solid read/unread** — opening an article marks it read; the row tick and keyboard shortcuts flip it back. "Mark as read" / "Mark as unread" work per folder, per feed, or globally — everything, or articles from the last 1–30 days — with Undo.
+- **Ages in days** — relative timestamps stay in day counts past the first week (`8d`, `30d`, `60d`); there are no `1w`/`1mo` buckets, and the age slider is labelled in days too.
 - **Filters, server-side** — rules that hide, highlight, auto-mark-read, or keep-unread matching articles at fetch time, scoped to specific feeds or folders, matching on title, content, subject, capcode, author, or link with plain words or regex. Hidden articles never reach the browser; the other actions ship as per-article flags.
 - **Full text extraction** — optionally fetch and store the article's own text instead of the feed's teaser.
 - **Beyond RSS** — YouTube channel feeds (Shorts dropped by default), Hacker News by points/comments, 4chan boards by reply count, and Telegram channels scraped from their public `t.me/s/` web previews: every message is an article (photos and albums included), captured even when a channel posts a hundred times a day.
@@ -29,7 +30,7 @@ config.json ──► GitHub Action (hourly) ──► data/*.json on the gh-pag
 - **Shareable links** — every view has a URL (see below).
 - **Keyboard shortcuts** — `j`/`k` to move through articles, `m` to toggle read, `o`/`v` to open the original, `s` to keep unread, `/` to search, `Esc` to dismiss.
 - **Dark mode** — auto, light, or dark; respects the system preference by default.
-- **Fast at scale** — progressive list rendering, consolidated data loading, conditional HTTP in CI so unchanged feeds cost nothing.
+- **Fast at scale** — cache-first boot (cached paint, then background revalidation), config/index/payload fetched in parallel, progressive list rendering, consolidated data loading, conditional HTTP in CI so unchanged feeds cost nothing.
 
 ## Shareable links
 

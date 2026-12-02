@@ -87,10 +87,11 @@ const appSrc = await fs.readFile(path.join(ROOT, 'assets/app.js'), 'utf8');
 const dom = new JSDOM(html, { url: 'https://example.test/', runScripts: 'outside-only', pretendToBeVisual: true });
 const { window } = dom;
 let dataFlip = false; 
+let indexCalls = 0;
 window.fetch = async (url) => {
   const p = String(url).split('?')[0];
   if (p === 'config.json') return { ok: true, status: 200, json: async () => structuredClone(config) };
-  if (p === 'data/index.json') return { ok: true, status: 200, json: async () => structuredClone(dataFlip ? { ...index, generatedAt: now + 45 * 60000 } : index) };
+  if (p === 'data/index.json') { indexCalls++; return { ok: true, status: 200, json: async () => structuredClone(dataFlip ? { ...index, generatedAt: now + 45 * 60000 } : index) }; }
   if (p === 'data/all-feeds.json') {
     const payload = dataFlip
       ? { articles: [...allFeeds.articles, { ...allFeeds.articles[0], id: 'fixture-hn-fresh', title: 'Fresh synced story', date: now + 40 * 60000, summary: 'Fresh synced story' }] }
@@ -588,6 +589,11 @@ click('#menu-refresh');
 await settle(500);
 ok($('#toast-text').textContent.includes('Already up to date'), 'manual refresh with unchanged data says "Already up to date"');
 ok(rowCount() === rowsBeforeSync, 'state settles back to the fixture data');
+indexCalls = 0;
+for (let i = 0; i < 5; i++) click('#menu-refresh');
+await settle(600);
+ok(indexCalls === 2, `five rapid manual refreshes coalesce into one follow-up run (${indexCalls} index reads)`);
+ok($('#toast-text').textContent.includes('Already up to date'), 'the coalesced refresh still reports its result');
 click('#badge-all-items'); 
 await settle(50);
 click('#btn-mark-all-split');
@@ -1072,6 +1078,40 @@ console.log('transport: a corrupt gz artifact falls back to the plain consolidat
   wC.eval(appSrc);
   await settle(1200);
   ok(wC.document.querySelectorAll('#list .row').length >= 5, 'a gz that fails to inflate never wedges the boot — the plain file answers');
+  domC.window.close();
+}
+console.log('cache: boot paints from the HTTP cache, then revalidates in the background');
+{
+  const domC = new JSDOM(html, { url: 'https://example.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const wC = domC.window;
+  const calls = [];
+  let configSettled = false;
+  const oldIndex = { ...index, generatedAt: now - 3600e3 };
+  const newIndex = { ...index, generatedAt: now };
+  const retitle = (all, title) => ({ articles: all.articles.map((a, i) => i === 0 ? { ...a, title } : a) });
+  const oldAll = retitle(allFeeds, 'Cached story');
+  const newAll = retitle(allFeeds, 'Fresh story');
+  wC.fetch = async (url, opts = {}) => {
+    const p = String(url).split('?')[0];
+    const mode = opts.cache || 'default';
+    calls.push([p, mode, configSettled]);
+    if (p === 'config.json') {
+      await settle(80);
+      configSettled = true;
+      return { ok: true, status: 200, json: async () => structuredClone(config) };
+    }
+    if (p === 'data/index.json') return { ok: true, status: 200, json: async () => structuredClone(mode === 'default' ? oldIndex : newIndex) };
+    if (p === 'data/all-feeds.json') return { ok: true, status: 200, json: async () => structuredClone(mode === 'default' ? oldAll : newAll) };
+    return { ok: false, status: 404, statusText: 'Not Found', json: async () => { throw new Error('404'); } };
+  };
+  wC.eval(appSrc);
+  await settle(1200);
+  const bootConsolidated = calls.find(([p, m]) => p === 'data/all-feeds.json' && m === 'default');
+  ok(!!bootConsolidated && bootConsolidated[2] === false, 'the consolidated payload starts before config.json resolves (parallel boot)');
+  ok(!!calls.find(([p, m]) => p === 'data/index.json' && m === 'default'), 'the first index read uses the HTTP cache (fast paint)');
+  ok(!!calls.find(([p, m]) => p === 'data/index.json' && m === 'no-cache'), 'the background revalidation bypasses the HTTP cache');
+  ok(calls.filter(([p, m]) => p === 'data/all-feeds.json' && m === 'no-cache').length === 1, 'a changed index reloads the consolidated payload fresh');
+  ok(wC.document.querySelector(`#list .row[data-id="${allFeeds.articles[0].id}"] .row-title`)?.textContent === 'Fresh story', 'the fresh payload replaces the cached one');
   domC.window.close();
 }
 console.log('paint: the tree paints from index.json while the consolidated file is still in flight');
@@ -1958,7 +1998,7 @@ console.log('mark-as-unread: the publication window (from N ago / since a date)'
   setAge(wU, 7);
   wU.document.querySelector('#mark-age-apply').dispatchEvent(new wU.MouseEvent('click', { bubbles: true }));
   await settle(300);
-  ok(wU.document.querySelector('#toast-text').textContent.includes('Marked 3 articles from a week ago as unread'), 're-marked, then from-a-week-ago: exactly the three sub-week articles restore');
+  ok(wU.document.querySelector('#toast-text').textContent.includes('Marked 3 articles from 7 days ago as unread'), 're-marked, then from-7-days-ago: exactly the three sub-week articles restore');
   ok(unreadRow('u-3d') === true && unreadRow('u-1d') === true && unreadRow('u-fresh') === true, 'the fresh, 0.98-day and three-day articles are unread');
   ok(unreadRow('u-10d') === false && unreadRow('u-40d') === false && unreadRow('u-55d') === false, 'the week-plus articles stay read (outside the window)');
   ok(Number(wU.document.querySelector('#badge-all-items').textContent) === 3, 'badge: 3 restored');
@@ -2290,6 +2330,36 @@ console.log('RTL/LTR: every reader text block carries dir=auto — Persian flips
   const readerEn = wBi.document.querySelector('#reader-slot .reader');
   ok(readerEn.dataset.id === 'en-1' && readerEn.querySelector('.reader-title').getAttribute('dir') === 'auto' && readerEn.querySelector('.reader-body p').getAttribute('dir') === 'auto', 'an English article gets the same treatment and resolves left-to-right');
   domBi.window.close();
+}
+console.log('relative times stay in days past the first week — no week or month buckets');
+{
+  const ages = [8, 14, 30, 45];
+  const rtArticles = ages.map((d) => ({
+    id: `rt-${d}`, title: `Age ${d} days`, link: `https://example.test/rt/${d}`,
+    date: now - d * 864e5, author: null, summary: `Age ${d} days`, content: `<p>Age ${d} days</p>`,
+    text: null, enclosures: [], fetchedAt: now,
+  }));
+  const rtIndex = {
+    generatedAt: now, folders: [],
+    feeds: { 'rt-feed': { title: 'Age Feed', site: 'https://example.test', folder: null, folders: [], count: rtArticles.length, newest: rtArticles[0].date, oldest: rtArticles.at(-1).date } },
+  };
+  const rtAll = { articles: rtArticles.map((a) => ({ ...a, _feed: 'rt-feed' })) };
+  const domR = new JSDOM(html, { url: 'https://example.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const wR = domR.window;
+  wR.fetch = async (reqUrl) => {
+    const p = String(reqUrl).split('?')[0];
+    if (p === 'config.json') return { ok: true, status: 200, json: async () => structuredClone({ settings: { siteName: 'My RSSFeed', theme: 'dark', refreshMinutes: 60 }, folders: [], feeds: [{ id: 'rt-feed', title: 'Age Feed', url: 'https://example.test/rss', site: 'https://example.test' }] }) };
+    if (p === 'data/index.json') return { ok: true, status: 200, json: async () => structuredClone(rtIndex) };
+    if (p === 'data/all-feeds.json') return { ok: true, status: 200, json: async () => structuredClone(rtAll) };
+    return { ok: false, status: 404, statusText: 'Not Found', json: async () => { throw new Error('404'); } };
+  };
+  wR.eval(appSrc);
+  await settle(1200);
+  for (const d of ages) {
+    const time = wR.document.querySelector(`#list .row[data-id="rt-${d}"] .time`)?.textContent;
+    ok(time === `${d}d`, `a ${d}-day-old article reads "${d}d" (got "${time}")`);
+  }
+  domR.window.close();
 }
 console.log('');
 console.log(`${pass} passed, ${fail} failed`);

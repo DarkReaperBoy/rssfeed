@@ -96,9 +96,7 @@ function relTime(ts) {
   if (s < 60) return 'now';
   if (s < 3600) return Math.floor(s / 60) + 'm';
   if (s < 86400) return Math.floor(s / 3600) + 'h';
-  if (s < 7 * 86400) return Math.floor(s / 86400) + 'd';
-  if (s < 30 * 86400) return Math.floor(s / (7 * 86400)) + 'w';
-  if (s < 365 * 86400) return Math.floor(s / (30 * 86400)) + 'mo';
+  if (s < 365 * 86400) return Math.floor(s / 86400) + 'd';
   const d = new Date(ts);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
@@ -158,23 +156,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const FETCH_TIMEOUT_MS = Number(window.RSS_FETCH_TIMEOUT_MS) || 10000;
 const CONSOLIDATED_TIMEOUT_MS = Number(window.RSS_CONSOLIDATED_TIMEOUT_MS) || Number(window.RSS_FETCH_TIMEOUT_MS) || 45000;
-async function fetchJson(url, timeoutMs = FETCH_TIMEOUT_MS) {
+async function fetchJson(url, timeoutMs = FETCH_TIMEOUT_MS, cacheMode = 'no-cache') {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+    const res = await fetch(url, { cache: cacheMode, signal: ctrl.signal });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     return await res.json();
   } finally {
     clearTimeout(timer);
   }
 }
-async function fetchJsonGz(url, timeoutMs) {
+async function fetchJsonGz(url, timeoutMs, cacheMode = 'no-cache') {
   if (typeof DecompressionStream !== 'function' || typeof Response !== 'function') return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(`${url}.gz`, { cache: 'no-cache', signal: ctrl.signal });
+    const res = await fetch(`${url}.gz`, { cache: cacheMode, signal: ctrl.signal });
     if (!res.ok) return null;
     if (!res.body || typeof res.body.pipeThrough !== 'function') return null;
     const text = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text();
@@ -185,13 +183,13 @@ async function fetchJsonGz(url, timeoutMs) {
     clearTimeout(timer);
   }
 }
-async function fetchConsolidated() {
+async function fetchConsolidated(cacheMode = 'no-cache') {
   const t0 = Date.now();
-  const gz = await fetchJsonGz('data/all-feeds.json', CONSOLIDATED_TIMEOUT_MS);
+  const gz = await fetchJsonGz('data/all-feeds.json', CONSOLIDATED_TIMEOUT_MS, cacheMode);
   if (gz) return gz;
   const left = CONSOLIDATED_TIMEOUT_MS - (Date.now() - t0);
   if (left < 500) return null;
-  return fetchJson('data/all-feeds.json', left);
+  return fetchJson('data/all-feeds.json', left, cacheMode);
 }
 async function loadFeed(feedId, force = false) {
 
@@ -937,7 +935,7 @@ function collectScopeIds(scope, cutoff = 0) {
   return ids;
 }
 
-const OLDER_LABELS = { 1: 'a day', 2: 'two days', 7: 'a week' };
+const OLDER_LABELS = { 1: 'a day', 2: 'two days', 7: '7 days' };
 const cutoffFrom = (olderDays = 0) => (olderDays > 0 ? Date.now() - olderDays * 864e5 : 0);
 function describeCutoff(olderDays = 0, forUnread = false) {
   const label = OLDER_LABELS[olderDays] || (olderDays > 0 ? `${olderDays} days` : '');
@@ -1777,30 +1775,43 @@ function closeFeedModal() {
   $('#feed-modal')?.classList.add('hidden');
 }
 
-async function refresh(manual = false) {
-  state.lastPollAt = Date.now();
-  try {
-    const index = await fetchJson('data/index.json');
-    const changed = index.generatedAt !== state.index?.generatedAt;
-    state.index = index;
-    if (!changed && !manual) { renderTree(); flashUpdated(); return; } 
-
-    const beforeIds = new Set();
-    for (const arts of state.feeds.values()) for (const a of arts) beforeIds.add(a.id);
-    const consolidated = await loadConsolidatedIntoState();
-    if (!consolidated) {
-
-      await loadMany([...new Set([...state.feeds.keys(), ...state.failed])], null, true);
-    }
-    renderAll();
-    flashUpdated();
-    let fresh = 0;
-    for (const arts of state.feeds.values()) for (const a of arts) if (!beforeIds.has(a.id)) fresh++;
-    if (fresh) showToast(`${fresh} new article${fresh === 1 ? '' : 's'} synced`, undefined, undefined, true);
-    else if (manual) showToast('Already up to date', undefined, undefined, true);
-  } catch (err) {
-    if (manual) flashUpdated('offline — showing last data');
+let refreshInFlight = null;
+let refreshManualQueued = false;
+function refresh(manual = false) {
+  if (refreshInFlight) {
+    if (!manual || refreshManualQueued) return refreshInFlight;
+    refreshManualQueued = true;
+    return refreshInFlight.finally(() => {
+      refreshManualQueued = false;
+      return refresh(true);
+    });
   }
+  refreshInFlight = (async () => {
+    state.lastPollAt = Date.now();
+    try {
+      const index = await fetchJson('data/index.json');
+      const changed = index.generatedAt !== state.index?.generatedAt;
+      state.index = index;
+      if (!changed && !manual) { renderTree(); flashUpdated(); return; } 
+
+      const beforeIds = new Set();
+      for (const arts of state.feeds.values()) for (const a of arts) beforeIds.add(a.id);
+      const consolidated = await loadConsolidatedIntoState();
+      if (!consolidated) {
+
+        await loadMany([...new Set([...state.feeds.keys(), ...state.failed])], null, true);
+      }
+      renderAll();
+      flashUpdated();
+      let fresh = 0;
+      for (const arts of state.feeds.values()) for (const a of arts) if (!beforeIds.has(a.id)) fresh++;
+      if (fresh) showToast(`${fresh} new article${fresh === 1 ? '' : 's'} synced`, undefined, undefined, true);
+      else if (manual) showToast('Already up to date', undefined, undefined, true);
+    } catch (err) {
+      if (manual) flashUpdated('offline — showing last data');
+    }
+  })().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
 }
 function flashUpdated(msg) {
   const el = $('#last-updated-text');
@@ -1852,11 +1863,11 @@ function pruneReadState() {
   if (dropped) saveRead();
 }
 let consolidatedInFlight = null;
-function loadConsolidatedIntoState() {
+function loadConsolidatedIntoState(prefetched = null, cacheMode = 'no-cache') {
   if (!consolidatedInFlight) {
     consolidatedInFlight = (async () => {
       try {
-        const allData = await fetchConsolidated();
+        const allData = await (prefetched || fetchConsolidated(cacheMode));
         if (!Array.isArray(allData?.articles) || !state.index?.feeds) return false;
         const prevById = new Map();
         for (const arts of state.feeds.values()) for (const a of arts) prevById.set(a.id, a);
@@ -1907,8 +1918,11 @@ function loadConsolidatedIntoState() {
 async function boot() {
   applyTheme();
   bindEvents();
+  const configPromise = fetchJson('config.json', FETCH_TIMEOUT_MS, 'default');
+  const indexPromise = fetchJson('data/index.json', FETCH_TIMEOUT_MS, 'default').catch(() => null);
+  const consolidatedPromise = fetchConsolidated('default').catch(() => null);
   try {
-    state.config = await fetchJson('config.json');
+    state.config = await configPromise;
     const s = state.config.settings || {};
 
     for (const k of CONFIG_KEYS) if (k in s) ui[k] = s[k];
@@ -1935,17 +1949,13 @@ async function boot() {
     $('#empty').innerHTML = `<h3>Could not load config.json</h3><p>${esc(err.message)}. Make sure the repo is published to GitHub Pages and config.json exists at the root.</p>`;
     return;
   }
-  try {
-    state.index = await fetchJson('data/index.json');
-  } catch {
-    state.index = null;
-  }
+  state.index = await indexPromise;
   applyScopeHash();
   syncControls();
   renderAll();
   flashUpdated();
   if (state.index) {
-    await loadConsolidatedIntoState();
+    await loadConsolidatedIntoState(consolidatedPromise, 'default');
     renderAll();
   }
   await ensureLoadedForScope();
@@ -1956,6 +1966,7 @@ async function boot() {
     clearHashArticle();
     showToast('That article is no longer available (past its retention window or filtered out server-side)');
   }
+  refresh(false).catch(() => {});
 }
 
 document.addEventListener('DOMContentLoaded', boot);
