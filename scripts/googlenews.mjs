@@ -3,6 +3,8 @@ const UA = 'Mozilla/5.0 (compatible; ghrss-fetcher/1.0; +https://github.com/Dark
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const BATCH_SIZE = 50;
 const DEFAULT_CONCURRENCY = 4;
+const PAGE_ATTEMPTS = 3;
+const DECODE_ATTEMPTS = 2;
 
 export const googleNewsBase = () =>
   String(process.env.GHRSS_GN_BASE || DEFAULT_BASE).replace(/\/+$/, '');
@@ -80,7 +82,9 @@ async function mapLimit(list, limit, fn) {
   return out;
 }
 
-async function fetchPage(url, fetchImpl, timeoutMs) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchPageOnce(url, fetchImpl, timeoutMs) {
   try {
     const res = await fetchImpl(url, {
       redirect: 'follow',
@@ -96,47 +100,50 @@ async function fetchPage(url, fetchImpl, timeoutMs) {
   }
 }
 
-async function decodeChunk(entries, fetchImpl, timeoutMs) {
-  const body = 'f.req=' + encodeURIComponent(JSON.stringify([entries.map((e) => ['Fbv4je', decodeInner(e.token, e)])]));
-  try {
-    const res = await fetchImpl(googleNewsBase() + '/_/DotsSplashUi/data/batchexecute', {
-      method: 'POST',
-      headers: {
-        'User-Agent': UA,
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        Accept: '*/*',
-      },
-      body,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return null;
-    const urls = parseGoogleNewsDecodeResponse(await res.text());
-    return urls.length === entries.length ? urls : null;
-  } catch {
-    return null;
+async function fetchPageParams(url, fetchImpl, timeoutMs) {
+  for (let attempt = 0; attempt < PAGE_ATTEMPTS; attempt++) {
+    if (attempt) await sleep(300 * attempt);
+    const html = await fetchPageOnce(url, fetchImpl, timeoutMs);
+    const params = html ? parseGoogleNewsPage(html) : null;
+    if (params) return params;
   }
+  return null;
 }
 
-export async function resolveGoogleNewsLinks(urls, {
-  fetchImpl = fetch,
-  concurrency = Number(process.env.GHRSS_GN_CONCURRENCY) || DEFAULT_CONCURRENCY,
-  timeoutMs = 20000,
-} = {}) {
-  const list = [...new Set((Array.isArray(urls) ? urls : []).filter(isGoogleNewsLink))];
-  const out = new Map();
-  if (!list.length) return out;
+async function decodeChunk(entries, fetchImpl, timeoutMs) {
+  const body = 'f.req=' + encodeURIComponent(JSON.stringify([entries.map((e) => ['Fbv4je', decodeInner(e.token, e)])]));
+  for (let attempt = 0; attempt < DECODE_ATTEMPTS; attempt++) {
+    if (attempt) await sleep(300 * attempt);
+    try {
+      const res = await fetchImpl(googleNewsBase() + '/_/DotsSplashUi/data/batchexecute', {
+        method: 'POST',
+        headers: {
+          'User-Agent': UA,
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          Accept: '*/*',
+        },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) continue;
+      const urls = parseGoogleNewsDecodeResponse(await res.text());
+      if (urls.length === entries.length) return urls;
+    } catch {}
+  }
+  return null;
+}
 
-  const pages = await mapLimit(list, concurrency, async (url) => {
+async function resolveSet(list, fetchImpl, timeoutMs, concurrency) {
+  const pages = (await mapLimit(list, concurrency, async (url) => {
     const token = googleNewsToken(url);
     if (!token) return null;
-    const html = await fetchPage(url, fetchImpl, timeoutMs);
-    const params = html ? parseGoogleNewsPage(html) : null;
+    const params = await fetchPageParams(url, fetchImpl, timeoutMs);
     return params ? { url, token, ...params } : null;
-  });
+  })).filter(Boolean);
 
-  const found = pages.filter(Boolean);
-  for (let i = 0; i < found.length; i += BATCH_SIZE) {
-    const chunk = found.slice(i, i + BATCH_SIZE);
+  const out = new Map();
+  for (let i = 0; i < pages.length; i += BATCH_SIZE) {
+    const chunk = pages.slice(i, i + BATCH_SIZE);
     const decoded = await decodeChunk(chunk, fetchImpl, timeoutMs);
     if (!decoded) continue;
     for (let j = 0; j < chunk.length; j++) {
@@ -145,4 +152,22 @@ export async function resolveGoogleNewsLinks(urls, {
     }
   }
   return out;
+}
+
+export async function resolveGoogleNewsLinks(urls, {
+  fetchImpl = fetch,
+  concurrency = Number(process.env.GHRSS_GN_CONCURRENCY) || DEFAULT_CONCURRENCY,
+  timeoutMs = 20000,
+} = {}) {
+  const list = [...new Set((Array.isArray(urls) ? urls : []).filter(isGoogleNewsLink))];
+  if (!list.length) return new Map();
+
+  const resolved = await resolveSet(list, fetchImpl, timeoutMs, concurrency);
+  const missing = list.filter((u) => !resolved.has(u));
+  if (!missing.length) return resolved;
+
+  await sleep(400);
+  const retried = await resolveSet(missing, fetchImpl, timeoutMs, Math.min(concurrency, 2));
+  for (const [from, to] of retried) resolved.set(from, to);
+  return resolved;
 }

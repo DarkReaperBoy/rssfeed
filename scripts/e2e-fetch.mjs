@@ -246,6 +246,8 @@ let gnItems = [];
 let gnPageHits = 0;
 let gnBatchHits = 0;
 let gnFailTokens = new Set();
+let gnFlaky = new Map();
+let gnBatchFailures = 0;
 const gnBase = () => `http://127.0.0.1:${port}/gn`;
 const gnRss = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Google News Test</title><link>${gnBase()}/search?q=news</link>${gnItems.map((it) => `<item><title>${it.title}</title><link>${gnBase()}/articles/${it.token}?oc=5</link><guid isPermaLink="false">${it.token}</guid><pubDate>${new Date(now - it.mins * 60000).toUTCString()}</pubDate><description>${it.title}</description></item>`).join('')}</channel></rss>`;
 const gnRoutes = (req, res) => {
@@ -260,12 +262,15 @@ const gnRoutes = (req, res) => {
     gnPageHits++;
     const token = pm[1];
     if (gnFailTokens.has(token)) { res.writeHead(500); res.end(); return true; }
+    const flaky = gnFlaky.get(token) || 0;
+    if (flaky > 0) { gnFlaky.set(token, flaky - 1); res.writeHead(503); res.end(); return true; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!DOCTYPE html><html><body><c-wiz data-n-a-sg="SG_${token}" data-n-a-ts="${Math.floor(now / 1000)}"></c-wiz></body></html>`);
     return true;
   }
   if (u.pathname === '/gn/_/DotsSplashUi/data/batchexecute') {
     gnBatchHits++;
+    if (gnBatchFailures > 0) { gnBatchFailures--; res.writeHead(500); res.end(); return true; }
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -1364,7 +1369,7 @@ console.log('run 34: Google News — resolve redirect links to the publisher, ca
     { token: 'GN2', title: 'Publisher story two', target: targets.two, mins: 15 },
     { token: 'GN3', title: 'Publisher story three', target: targets.three, mins: 40 },
   ];
-  gnPageHits = 0; gnBatchHits = 0; gnFailTokens = new Set();
+  gnPageHits = 0; gnBatchHits = 0; gnFailTokens = new Set(); gnFlaky = new Map(); gnBatchFailures = 0;
   gnConfig(true);
 
   out = await run({ GHRSS_GN_BASE: GN_BASE });
@@ -1421,6 +1426,24 @@ console.log('run 34: Google News — resolve redirect links to the publisher, ca
   const gnG = readGn();
   ok(gnG.length === 4 && gnG.every((a) => a.link.startsWith(`${GN_BASE}/articles/`)), 'without resolveGoogleNews the redirect links are left untouched (opt-in)');
   ok(gnPageHits === pagesBeforeOff, `the disabled flag spends zero resolver requests (${gnPageHits - pagesBeforeOff})`);
+
+  gnConfig(true);
+  gnItems = [
+    { token: 'GNRETRY', title: 'Flaky page story', target: targets.one, mins: 3 },
+    { token: 'GNBATCH', title: 'Flaky decode story', target: targets.two, mins: 4 },
+  ];
+  gnFailTokens = new Set();
+  gnFlaky = new Map([['GNRETRY', 2]]);
+  gnBatchFailures = 1;
+  const pagesBeforeFlaky = gnPageHits;
+  const batchBeforeFlaky = gnBatchHits;
+  out = await run({ GHRSS_GN_BASE: GN_BASE, GHRSS_RESET_GOOGLE_NEWS: '1' });
+  const gnH = readGn();
+  ok(gnH.length === 2 && gnH.every((a) => a.link === targets.one || a.link === targets.two), 'transient page and decode failures still resolve every link');
+  ok(/\[gnews\] resolved 2\/2 Google News link\(s\)/.test(out), 'the retried run reports full resolution');
+  ok(gnPageHits === pagesBeforeFlaky + 4, `two failed page reads are retried until the third succeeds (${gnPageHits - pagesBeforeFlaky})`);
+  ok(gnBatchHits === batchBeforeFlaky + 2, `a failed batched decode is retried once (${gnBatchHits - batchBeforeFlaky})`);
+  ok(JSON.parse(fs.readFileSync(path.join(SANDBOX, 'data/index.json'), 'utf8')).feeds.gnews.status.ok === true, 'transient resolver failures never fail the feed');
 }
 
 console.log('Google News decoder (unit)');
