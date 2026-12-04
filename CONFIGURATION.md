@@ -102,6 +102,7 @@ The fetcher derives a stable id from the URL (YouTube feeds become `yt-<channel 
 | `enabled` | — | `false` pauses the feed: nothing is fetched, existing articles are kept until retention ages them out, and the sidebar shows it as disabled. |
 | `fullText` | — | Per-feed override of `settings.fullTextDefault`. |
 | `dropShorts` | — | Per-feed override of `settings.dropShorts` (YouTube only). |
+| `resolveGoogleNews` | — | Google News feeds only. Resolves each `news.google.com/rss/articles/…` redirect to the publisher's direct URL at fetch time. Resolved links are cached by article id, so only new articles pay the lookup; if a lookup fails, that article keeps the Google redirect link. Publisher-agnostic — it follows whatever URL Google encoded. |
 | `filter` | — | Per-feed word filter, applied **at fetch time** so junk never reaches the data files. See [Filter syntax](#filter-syntax); only `include`/`exclude` apply (no actions). |
 
 Removing a feed from the config deletes its data file on the next run — including stale files left behind by earlier ids or crashed runs.

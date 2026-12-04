@@ -1,5 +1,18 @@
 # Production-hardening changelog
 
+## Google News direct links (user-requested; opt-in per feed, publisher-agnostic)
+
+Google News RSS only publishes `news.google.com/rss/articles/<token>` redirect links. The target URL is not in the redirect response or the article HTML; it is returned by Google's internal `batchexecute` decode endpoint after reading a per-article signature/timestamp from the page. The fetcher now performs that lookup only for feeds that opt in with `resolveGoogleNews: true`, and follows whatever publisher URL Google encoded — there is no publisher-specific branch.
+
+| Change | Verify |
+|---|---|
+| **`resolveGoogleNews` per-feed flag.** New `scripts/googlenews.mjs` reads each Google News article page, batches the decode calls (50 per request, concurrency 4, 20 s timeouts, 2 MiB page cap), validates the returned URL as `http(s)`, and stores the publisher link in place of the redirect. Resolved links are the cache: the next run sees a direct previous link under the same stable article id and skips the lookup, so only new articles pay for a page read. A post-merge pass heals legacy stored redirect links outside the current feed window; two different Google tokens that resolve to the same publisher URL collapse to one article (the newer copy wins). Any lookup/page failure keeps that article's Google redirect link and never fails the feed. | `npm run test:e2e` → run 34 (+22): cold run resolves 3/3 with 3 page reads + 1 batched decode, a second run costs zero lookups, a rotated token resolves once and still yields 3 articles (not 4), a 500 page keeps the redirect link while the feed stays green and the next run heals it, reset re-resolves all 4, and a feed without the flag spends zero resolver requests. Decoder unit tests (+8) pin the page/response parser and garbage handling. Live probe against the 100-item LocalLLaMA feed: **100/100 resolved in 22.1 s**, zero `news.google.com` links stored. |
+| **Reset path.** `GHRSS_RESET_GOOGLE_NEWS=1` wipes the stored Google News feed(s) and re-resolves every link; the workflow gains a `reset_google_news` boolean dispatch input (default off, so scheduled and push runs never reset). | e2e run 34 reset assertions; Actions tab shows the separate input. |
+
+**Risk note:** the decoder depends on Google's undocumented `batchexecute` endpoint. It is isolated to this opt-in path and fails open (redirect links are kept), so a Google change degrades link quality without breaking ingestion.
+
+---
+
 ## Day-based relative ages + cache-first boot (user-reported; two atomic changes, suite green after each)
 
 The user asked for two things: article ages should read in **days** (`8d`, `14d`, `30d`, `45d`) instead of `1w`/`2w`/`1mo`, and the reader should load faster without changing behavior.

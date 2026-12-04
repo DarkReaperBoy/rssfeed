@@ -17,6 +17,7 @@ Run against a local static serve of the working tree with generated fixture data
 - [ ] Opened row stays in the list (highlighted); click again or Esc: reader closes, hash clears.
 - [ ] j/k walk the list; clamps at both ends; prev/next buttons mirror them and disable at the ends.
 - [ ] o or v: original opens in a new tab (popup allowed).
+- [ ] Google News article with `resolveGoogleNews`: the original link opens the publisher's domain directly — the address bar never shows `news.google.com`; a publisher that blocks embedding still opens in a new tab and the console stays error-free.
 - [ ] m toggles read/unread on the open article; s toggles keep-unread (badge recounts).
 - [ ] Rapid double-click a row: opens then closes; no stuck loading or duplicate toasts.
 - [ ] Refresh mid-read (F5 with reader open): same article reopens from the hash, stays read.

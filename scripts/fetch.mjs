@@ -10,6 +10,7 @@ import sanitizeHtml from 'sanitize-html';
 import { chanThreadsFromCatalog, chanThreadPasses, chanThreadToArticle } from './4chan.mjs';
 import { hnHitToArticle, hnFeedOptions, hnFetchAllPages, hnPassesThresholds } from './hackernews.mjs';
 import { isTelegramFeed, tgChannelOf, tgFetchChannel, tgArticleId, tgMessageToArticle, TG_DEFAULT_MAX_PAGES, TG_FRESH_MAX_PAGES, TG_FRESH_MONTH_MS } from './telegram.mjs';
+import { isGoogleNewsFeed, isGoogleNewsLink, resolveGoogleNewsLinks } from './googlenews.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DATA_DIR = path.join(ROOT, 'data');
 const FEEDS_DIR = path.join(DATA_DIR, 'feeds');
@@ -707,7 +708,14 @@ async function main() {
       prevStatus = {};
       prevMeta = null;
     }
-    if (!(prev.articles || []).length && !tgReset) {
+    const gnReset = ['1', 'true'].includes(String(process.env.GHRSS_RESET_GOOGLE_NEWS || '').toLowerCase()) && isGoogleNewsFeed(feed.url);
+    if (gnReset && (prev.articles || []).length) {
+      console.log(`[${feed.id}] RESET: dropping ${prev.articles.length} stored article(s) — re-scraped fresh (links re-resolved)`);
+      prev = { articles: [] };
+      prevStatus = {};
+      prevMeta = null;
+    }
+    if (!(prev.articles || []).length && !tgReset && !gnReset) {
       const adoptId = findPrevIdFor(feed, prevFeedMeta);
       if (adoptId) {
         const adopted = await loadJson(path.join(FEEDS_DIR, `${adoptId}.json`), { articles: [] });
@@ -1192,16 +1200,47 @@ async function main() {
     const articles = [];
     let shortsDropped = 0;
     let filterDropped = 0;
+    const resolveGoogleNews = feed.resolveGoogleNews === true;
+    const resolvedGoogleLinks = new Map();
+    const attemptedGoogleLinks = new Set();
+    const isHttpUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.replace(/[\s\u0000-\u001f]+/g, ''));
+    const rssLinkOf = (item) => (isHttpUrl(item.link) ? item.link : (isHttpUrl(item.guid) ? item.guid : ''));
+    const rssIdOf = (item, link, title) => prevIdByKey.get(link ? `l:${link}` : `t:${title}`) || stableId(item.guid || item.id || link || title);
+    if (resolveGoogleNews) {
+      const pending = new Set();
+      for (const item of parsed.items || []) {
+        const link = rssLinkOf(item);
+        if (!isGoogleNewsLink(link)) continue;
+        const id = rssIdOf(item, link, pickTitle(item));
+        const prevLink = prevById.get(id)?.link;
+        if (prevLink && !isGoogleNewsLink(prevLink)) continue;
+        pending.add(link);
+      }
+      if (pending.size) {
+        for (const link of pending) attemptedGoogleLinks.add(link);
+        try {
+          const resolved = await resolveGoogleNewsLinks([...pending]);
+          for (const [from, to] of resolved) resolvedGoogleLinks.set(from, to);
+          console.log(`[${feed.id}] resolved ${resolved.size}/${pending.size} Google News link(s)`);
+        } catch (err) {
+          console.warn(`[${feed.id}] Google News link resolution failed: ${err.message} — keeping redirect links`);
+        }
+      }
+    }
     for (const item of parsed.items || []) {
       const title = pickTitle(item);
-      const isHttpUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.replace(/[\s\u0000-\u001f]+/g, ''));
-      const link = isHttpUrl(item.link) ? item.link : (isHttpUrl(item.guid) ? item.guid : '');
+      const rawLink = rssLinkOf(item);
       const content = pickContent(item);
-      if (ytShorts && isShortItem(link, title, content)) { shortsDropped++; continue; }
+      if (ytShorts && isShortItem(rawLink, title, content)) { shortsDropped++; continue; }
       const author = stripTags(item.creator || item.author || '').slice(0, 120) || null;
-      if (feedBlocks && feedFilterDrop({ title, content, author, link, summary: '' }, feedBlocks)) { filterDropped++; continue; }
-      const id = prevIdByKey.get(link ? `l:${link}` : `t:${title}`) || stableId(item.guid || item.id || link || title);
+      if (feedBlocks && feedFilterDrop({ title, content, author, link: rawLink, summary: '' }, feedBlocks)) { filterDropped++; continue; }
+      const id = rssIdOf(item, rawLink, title);
       const prevA = prevById.get(id);
+      let link = rawLink;
+      if (resolveGoogleNews && isGoogleNewsLink(link)) {
+        const prevDirect = prevA?.link && !isGoogleNewsLink(prevA.link) ? prevA.link : null;
+        link = prevDirect || resolvedGoogleLinks.get(link) || link;
+      }
       const date = pickDate(item) ?? prevA?.date ?? now;
       const plain = stripTags(content);
       const summary = plain.slice(0, 300);
@@ -1238,7 +1277,28 @@ async function main() {
     if (filterDropped) console.log(`[${feed.id}] dropped ${filterDropped} article(s) by the feed's word filter`);
     if (cfgHidden) console.log(`[${feed.id}] dropped ${cfgHidden} article(s) by the config filter`);
     const prevList = purgePrev(prev, { ytShorts, feedBlocks, cf: cList });
-    const merged = mergeArticles(prevList, articles).sort((a, b) => b.date - a.date).filter(inWindow);
+    let merged = mergeArticles(prevList, articles).sort((a, b) => b.date - a.date).filter(inWindow);
+    if (resolveGoogleNews) {
+      const pending = [...new Set(merged
+        .filter((a) => isGoogleNewsLink(a.link) && !attemptedGoogleLinks.has(a.link))
+        .map((a) => a.link))];
+      if (pending.length) {
+        try {
+          const resolved = await resolveGoogleNewsLinks(pending);
+          let healed = 0;
+          for (const a of merged) {
+            const direct = resolved.get(a.link);
+            if (direct) { a.link = direct; healed++; }
+          }
+          if (healed) {
+            merged = dedupeByLink(merged).sort((a, b) => b.date - a.date).filter(inWindow);
+            console.log(`[${feed.id}] healed ${healed}/${pending.length} stored Google News redirect link(s)`);
+          }
+        } catch (err) {
+          console.warn(`[${feed.id}] stored Google News link healing failed: ${err.message} — keeping redirect links`);
+        }
+      }
+    }
     await fs.writeFile(file, JSON.stringify({ articles: merged }));
     index.feeds[feed.id] = {
       ...summarizeFeed({ ...feed, ...fmeta }, merged),

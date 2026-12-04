@@ -10,6 +10,10 @@ on:
         description: 'Telegram reset: wipe stored Telegram messages and re-scrape fresh (their media URLs expire with age)'
         type: boolean
         default: false
+      reset_google_news:
+        description: 'Google News reset: wipe stored Google News articles and re-resolve every link'
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -73,6 +77,7 @@ jobs:
         run: npm run fetch
         env:
           GHRSS_RESET_TELEGRAM: ${{ inputs.reset_telegram == true && '1' || '' }}
+          GHRSS_RESET_GOOGLE_NEWS: ${{ inputs.reset_google_news == true && '1' || '' }}
 
       - name: Assemble site
         if: env.SKIP_FETCH != 'true'

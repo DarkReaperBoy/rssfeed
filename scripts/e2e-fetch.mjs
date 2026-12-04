@@ -242,6 +242,51 @@ const chanCatalog = () => JSON.stringify([{ threads: [
   { no: 9001, time: Math.floor(now / 1000) - 3600, replies: 120, sub: 'Fresh thread', com: 'fresh op' },
   { no: 9002, time: Math.floor(now / 1000) - 90 * 86400, replies: 400, sub: 'Ninety-day-old thread', com: 'old op' },
 ] }]);
+let gnItems = [];
+let gnPageHits = 0;
+let gnBatchHits = 0;
+let gnFailTokens = new Set();
+const gnBase = () => `http://127.0.0.1:${port}/gn`;
+const gnRss = () => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Google News Test</title><link>${gnBase()}/search?q=news</link>${gnItems.map((it) => `<item><title>${it.title}</title><link>${gnBase()}/articles/${it.token}?oc=5</link><guid isPermaLink="false">${it.token}</guid><pubDate>${new Date(now - it.mins * 60000).toUTCString()}</pubDate><description>${it.title}</description></item>`).join('')}</channel></rss>`;
+const gnRoutes = (req, res) => {
+  const u = new URL(req.url, 'http://127.0.0.1');
+  if (u.pathname === '/gn/rss/search') {
+    res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
+    res.end(gnRss());
+    return true;
+  }
+  const pm = /^\/gn\/articles\/([^/]+)$/.exec(u.pathname);
+  if (pm) {
+    gnPageHits++;
+    const token = pm[1];
+    if (gnFailTokens.has(token)) { res.writeHead(500); res.end(); return true; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html><html><body><c-wiz data-n-a-sg="SG_${token}" data-n-a-ts="${Math.floor(now / 1000)}"></c-wiz></body></html>`);
+    return true;
+  }
+  if (u.pathname === '/gn/_/DotsSplashUi/data/batchexecute') {
+    gnBatchHits++;
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      let reqs = [];
+      try {
+        const raw = decodeURIComponent(Buffer.concat(chunks).toString('utf8').replace(/^f\.req=/, ''));
+        reqs = JSON.parse(raw)[0];
+      } catch {}
+      const rows = (Array.isArray(reqs) ? reqs : []).map(([, inner]) => {
+        let token = '';
+        try { token = JSON.parse(inner)[2]; } catch {}
+        const it = gnItems.find((x) => x.token === token);
+        return ['wrb.fr', 'Fbv4je', it ? JSON.stringify(['garturlres', it.target, 1]) : null, null, null, null, ''];
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(")]}'\n\n" + JSON.stringify([...rows, ['di', 38]]));
+    });
+    return true;
+  }
+  return false;
+};
 const chanRoutes = (req, res) => {
   if (req.url === '/boards.json') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -276,13 +321,14 @@ const server = http.createServer((req, res) => {
     res.end(brokenRss);
   } else if (chanRoutes(req, res)) { /* served */ }
   else if (tgRoutes(req, res)) { /* served */ }
+  else if (gnRoutes(req, res)) { /* served */ }
   else { res.writeHead(404); res.end(); }
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 fs.rmSync(SANDBOX, { recursive: true, force: true });
 fs.mkdirSync(path.join(SANDBOX, 'scripts'), { recursive: true });
-for (const f of ['fetch.mjs', '4chan.mjs', 'hackernews.mjs', 'telegram.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(SANDBOX, 'scripts', f));
+for (const f of ['fetch.mjs', '4chan.mjs', 'hackernews.mjs', 'telegram.mjs', 'googlenews.mjs']) fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(SANDBOX, 'scripts', f));
 fs.writeFileSync(path.join(SANDBOX, 'config.json'), JSON.stringify({
   settings: { retentionDays: 30, fullTextDefault: false },
   feeds: [
@@ -377,6 +423,7 @@ const server2 = http.createServer((req, res) => {
   } else if (chanRoutes(req, res)) { /* served */ }
   else if (tgRoutes(req, res)) { /* served */ }
   else if (ytRoutes(req, res)) { /* served */ }
+  else if (gnRoutes(req, res)) { /* served */ }
   else if (hnRoutes && hnRoutes(req, res)) { /* served */ }
   else { res.writeHead(404); res.end(); }
 });
@@ -1297,6 +1344,102 @@ console.log('run 33: HN caps filter the STORED set too — re-received scores he
   ok(hnF.articles.length === 2, 'caps back to 100 with a complete window — both stories return');
   ok(hnF1.id === hnA1.id && hnF2.id === hnA2.id, 'ids are hnId-keyed: stories keep their identity across purge/refetch cycles');
 }
+console.log('run 34: Google News — resolve redirect links to the publisher, cache, dedupe token rotation, fail open, opt-in only');
+{
+  const GN_BASE = gnBase();
+  const gnFile = path.join(SANDBOX, 'data/feeds/gnews.json');
+  const readGn = () => JSON.parse(fs.readFileSync(gnFile, 'utf8')).articles;
+  const targets = {
+    one: 'https://news.example.com/2026/12/story-one',
+    two: 'https://blog.example.org/posts/story-two',
+    three: 'https://example.net/tech/story-three',
+    fail: 'https://daily.example.com/story-fail',
+  };
+  const gnConfig = (resolve) => fs.writeFileSync(path.join(SANDBOX, 'config.json'), JSON.stringify({
+    settings: { retentionDays: 30, fullTextDefault: false },
+    feeds: [{ id: 'gnews', title: 'Google News Test', url: `${GN_BASE}/rss/search?q=news`, ...(resolve ? { resolveGoogleNews: true } : {}) }],
+  }, null, 2));
+  gnItems = [
+    { token: 'GN1', title: 'Publisher story one', target: targets.one, mins: 5 },
+    { token: 'GN2', title: 'Publisher story two', target: targets.two, mins: 15 },
+    { token: 'GN3', title: 'Publisher story three', target: targets.three, mins: 40 },
+  ];
+  gnPageHits = 0; gnBatchHits = 0; gnFailTokens = new Set();
+  gnConfig(true);
+
+  out = await run({ GHRSS_GN_BASE: GN_BASE });
+  const gnA = readGn();
+  ok(gnA.length === 3, `cold run stores all three stories (${gnA.length})`);
+  ok(gnA.every((a) => a.link === targets.one || a.link === targets.two || a.link === targets.three), 'every stored link is the direct publisher URL, not the Google redirect');
+  ok(!gnA.some((a) => a.link.includes(GN_BASE)), 'no stored link still points at Google');
+  ok(gnPageHits === 3 && gnBatchHits === 1, `three page reads + one batched decode (${gnPageHits}/${gnBatchHits})`);
+  ok(/\[gnews\] resolved 3\/3 Google News link\(s\)/.test(out), 'the log names the resolved links');
+  ok(JSON.parse(fs.readFileSync(path.join(SANDBOX, 'data/index.json'), 'utf8')).feeds.gnews.status.ok === true, 'the feed stays green');
+
+  const pagesBefore = gnPageHits;
+  out = await run({ GHRSS_GN_BASE: GN_BASE });
+  const gnB = readGn();
+  ok(gnB.length === 3 && gnB.every((a) => a.link === targets.one || a.link === targets.two || a.link === targets.three), 'a second run keeps every link direct');
+  ok(gnPageHits === pagesBefore, `cached direct links cost zero extra page reads (${gnPageHits - pagesBefore})`);
+
+  gnItems[0] = { ...gnItems[0], token: 'GN1B', mins: 1 };
+  const pagesBeforeRotate = gnPageHits;
+  out = await run({ GHRSS_GN_BASE: GN_BASE });
+  const gnC = readGn();
+  ok(gnC.length === 3, `a rotated Google token still yields three stories, not four (${gnC.length})`);
+  ok(gnC.filter((a) => a.link === targets.one).length === 1, 'the rotated token collapses onto the same direct publisher URL');
+  ok(gnPageHits === pagesBeforeRotate + 1, `only the new token pays for a page read (${gnPageHits - pagesBeforeRotate})`);
+
+  gnItems.push({ token: 'GNFAIL', title: 'Unresolvable story', target: targets.fail, mins: 20 });
+  gnFailTokens.add('GNFAIL');
+  out = await run({ GHRSS_GN_BASE: GN_BASE });
+  const gnD = readGn();
+  const failed = gnD.find((a) => a.title === 'Unresolvable story');
+  ok(gnD.length === 4, `the feed still ingests the unresolvable story (${gnD.length})`);
+  ok(!!failed && failed.link.startsWith(`${GN_BASE}/articles/GNFAIL`), 'a failed decode fails open: the Google redirect link is kept');
+  ok(/\[gnews\] resolved 0\/1 Google News link\(s\)/.test(out), 'the log reports the failure instead of hiding it');
+  ok(JSON.parse(fs.readFileSync(path.join(SANDBOX, 'data/index.json'), 'utf8')).feeds.gnews.status.ok === true, 'a decode failure never fails the feed');
+
+  gnFailTokens = new Set();
+  const pagesBeforeHeal = gnPageHits;
+  out = await run({ GHRSS_GN_BASE: GN_BASE });
+  const gnE = readGn();
+  const healed = gnE.find((a) => a.title === 'Unresolvable story');
+  ok(!!healed && healed.link === targets.fail, 'the next run retries and heals the redirect to the direct link');
+  ok(gnPageHits === pagesBeforeHeal + 1, `the retry costs exactly one page read (${gnPageHits - pagesBeforeHeal})`);
+
+  const pagesBeforeReset = gnPageHits;
+  out = await run({ GHRSS_GN_BASE: GN_BASE, GHRSS_RESET_GOOGLE_NEWS: '1' });
+  const gnF = readGn();
+  ok(/\[gnews\] RESET: dropping 4 stored article/.test(out), 'the Google News reset names the dropped store');
+  ok(gnF.length === 4 && gnF.every((a) => a.link === targets.one || a.link === targets.two || a.link === targets.three || a.link === targets.fail), 'the reset re-scrapes and re-resolves every link');
+  ok(gnPageHits === pagesBeforeReset + 4, `the reset re-reads all four articles (${gnPageHits - pagesBeforeReset})`);
+
+  const pagesBeforeOff = gnPageHits;
+  gnConfig(false);
+  out = await run({ GHRSS_GN_BASE: GN_BASE, GHRSS_RESET_GOOGLE_NEWS: '1' });
+  const gnG = readGn();
+  ok(gnG.length === 4 && gnG.every((a) => a.link.startsWith(`${GN_BASE}/articles/`)), 'without resolveGoogleNews the redirect links are left untouched (opt-in)');
+  ok(gnPageHits === pagesBeforeOff, `the disabled flag spends zero resolver requests (${gnPageHits - pagesBeforeOff})`);
+}
+
+console.log('Google News decoder (unit)');
+{
+  const { pathToFileURL } = await import('node:url');
+  const gn = await import(pathToFileURL(path.join(ROOT, 'scripts/googlenews.mjs')).href);
+  ok(gn.isGoogleNewsLink('https://news.google.com/rss/articles/CBMiABC?oc=5'), 'a Google News RSS token link is recognized');
+  ok(!gn.isGoogleNewsLink('https://example.com/feed.xml'), 'a direct feed link is not mistaken for Google News');
+  ok(gn.googleNewsToken('https://news.google.com/rss/articles/CBMiABC?oc=5') === 'CBMiABC', 'the article token is extracted from the link');
+  const page = gn.parseGoogleNewsPage('<c-wiz data-n-a-sg="SIG" data-n-a-ts="1796380081"></c-wiz>');
+  ok(page?.sg === 'SIG' && page?.ts === 1796380081, 'the page decoder reads the signature and timestamp');
+  ok(gn.parseGoogleNewsPage('<c-wiz></c-wiz>') === null, 'a page without decode params is rejected');
+  const decoded = gn.parseGoogleNewsDecodeResponse(')]}\'\n\n[["wrb.fr","Fbv4je","[\\"garturlres\\",\\"https://example.com/article-x\\",1]",null,null,null,""],["di",38]]');
+  ok(decoded.length === 1 && decoded[0] === 'https://example.com/article-x', 'the batchexecute response decodes to the target URL');
+  const failed = gn.parseGoogleNewsDecodeResponse(')]}\'\n\n[["wrb.fr","Fbv4je",null,null,null,[3],""]]');
+  ok(failed.length === 1 && failed[0] === null, 'a null RPC payload stays aligned as an unresolved slot');
+  ok(gn.parseGoogleNewsDecodeResponse('not json').length === 0, 'garbage responses yield no resolutions');
+}
+
 console.log('id-migration matchers (unit)');
 {
   const { pathToFileURL } = await import('node:url');

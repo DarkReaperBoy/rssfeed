@@ -264,7 +264,8 @@
     {
       "url": "https://news.google.com/rss/search?q=site:reddit.com/r/LocalLLaMA+when:1d&hl=en-US&gl=US&ceid=US:en",
       "title": "locallama",
-      "folder": "ai-news"
+      "folder": "ai-news",
+      "resolveGoogleNews": true
     },
     {
       "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCIgnGlGkVRhd4qNFcEwLL4A",
