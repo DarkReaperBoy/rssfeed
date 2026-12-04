@@ -1458,6 +1458,7 @@ function bindEvents() {
       document.body.classList.remove('sidebar-open');
       $('#scrim').classList.add('hidden'); 
       renderAll();
+      $('#list').scrollTop = 0;
       ensureLoadedForScope();
       return;
     }

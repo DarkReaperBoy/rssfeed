@@ -1,5 +1,15 @@
 # Production-hardening changelog
 
+## Scope navigation returns to the top (user-requested)
+
+Clicking a folder, feed, or the Newsfeed row after scrolling the list far down used to leave the list at the old offset, so the new scope opened mid-feed. The sidebar click handler now resets the list's scroll to the top after rendering the new scope. Re-renders that are not navigation (background refresh, read-state sync, storage events) still preserve the reading position, and the resolver/sort paths are untouched.
+
+| Verify |
+|---|
+| `npm run test:ui` → new "scope navigation starts the list at the top" block: the list is scrolled to 640, then clicking a folder, a feed, and the all-news row each pins `#list.scrollTop` to 0; a storage-triggered re-render at 260 keeps 260. Full suite green (635 + 34 + 54 + 5 + 353, 0 failures). |
+
+---
+
 ## Google News direct links (user-requested; opt-in per feed, publisher-agnostic)
 
 Google News RSS only publishes `news.google.com/rss/articles/<token>` redirect links. The target URL is not in the redirect response or the article HTML; it is returned by Google's internal `batchexecute` decode endpoint after reading a per-article signature/timestamp from the page. The fetcher now performs that lookup only for feeds that opt in with `resolveGoogleNews: true`, and follows whatever publisher URL Google encoded — there is no publisher-specific branch.

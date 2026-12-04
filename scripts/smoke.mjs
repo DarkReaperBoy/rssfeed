@@ -623,6 +623,28 @@ ok(!$(folderSel).closest('.tree-folder').classList.contains('open'), 'chevron co
 ok($('#scope-title').textContent === 'Technology', 'collapsing keeps the folder selected');
 click('.tree-item[data-scope="all"]'); 
 await settle(50);
+console.log('scope navigation starts the list at the top');
+{
+  const list = $('#list');
+  list.scrollTop = 640;
+  ok(list.scrollTop === 640, 'the list is scrolled down before navigating');
+  click(folderSel);
+  await settle(50);
+  ok(list.scrollTop === 0, 'clicking a folder after scrolling returns the list to the top');
+  list.scrollTop = 420;
+  click('.tree-item[data-scope="feed:fixture-verge"]');
+  await settle(50);
+  ok(list.scrollTop === 0, 'clicking a feed after scrolling returns the list to the top');
+  list.scrollTop = 300;
+  click('.tree-item[data-scope="all"]');
+  await settle(50);
+  ok(list.scrollTop === 0, 'clicking the all-news row after scrolling returns the list to the top');
+  list.scrollTop = 260;
+  window.dispatchEvent(new window.StorageEvent('storage', { key: 'ghrss:read' }));
+  await settle(80);
+  ok(list.scrollTop === 260, 'a background re-render (read state sync) still keeps the reading position');
+  list.scrollTop = 0;
+}
 console.log('hostile feed links never become URLs');
 {
   const junkRow = $('#list .row[data-id="fixture-junk-0"]');
