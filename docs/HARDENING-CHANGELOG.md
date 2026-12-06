@@ -1,5 +1,29 @@
 # Production-hardening changelog
 
+## Telegram video/GIF classification + reply text (user-reported; two atomic parser fixes)
+
+### 1. A blurred preview layer is not a GIF
+
+The linked post (`#article/f21cd79fc58c1a62`, `t.me/s/gentoomemes/22204`) rendered as a silent autoplaying loop titled **GIF**, although the media file carries an AAC audio stream. Root cause measured against live `t.me/s/` markup: the parser treated the `blured` class on `.tgme_widget_message_video_player` as Telegram's GIF marker. `blured` is only a blurred backdrop layer and ordinary videos get it too. A true Telegram GIF is a single `<video autoplay loop muted>` element with no audio; videos expose neither `autoplay` nor `loop` on their playable element. The parser now derives `gif` from those attributes. True animations keep their autoplaying loop; videos render in the native player with controls and a duration title. The fallback for a player with only a thumbnail (no playable `<video>`) is now always a video, never a GIF.
+
+| Verify |
+|---|
+| `npm run test:ui` → parser fixtures use real GIF markup (single `autoplay loop muted` video) and add a blurred-video fixture with a muted backdrop layer plus a normal video: the GIF stays `gif: true` / titled `GIF` / autoplaying, while the blurred video is `gif: false`, titled `Video (0:31)`, and embeds once with `controls`, no `autoplay`. |
+| `npm run test:e2e` → run 23 media zoo adds message 709 (blurred video preview): it is stored as `Video (0:31)` with one controlled `<video>`; message 701 (true GIF) still stores as `GIF` with one silent autoplaying loop and its poster. |
+| Live markup: `t.me/s/gentoomemes/22204`, `/22812`, `/22815` now parse as `gif: false` with `controls` and no `autoplay`; a true GIF on `t.me/s/memes` still parses as `gif: true`, titled `GIF`, with `autoplay`. |
+
+### 2. A reply article uses the reply's text, not the quoted message
+
+`textHtml` used `querySelector('.tgme_widget_message_text')`. A reply renders its quoted block first as `.tgme_widget_message_text.js-message_reply_text`, before the message's own `.tgme_widget_message_text.js-message_text`, so the article title and body became the replied-to text. The selector now excludes `.js-message_reply_text`. Media-only replies still fall back to the media title as before, and the existing token-media sweep re-parses and overwrites stored messages by id, so already-published articles heal on the next sweep without a reset.
+
+| Verify |
+|---|
+| `npm run test:ui` → parser fixture 96 carries a quoted block plus its own text: `textHtml`, title, and content contain the reply text and never the quoted text. |
+| Live markup: `t.me/s/localhost_ir/5120` now titles `این بازی که عالی بود رو حالت دسکتاپ باز کنید` (the reply) instead of the quoted `با سه جمله پرامپت ...`. |
+| Full suite after both fixes: `npm test` → ui 640, characterization 34, security 18, static 54, chaos 5, e2e 355 — **1,106 passed / 0 failed**. |
+
+---
+
 ## Scope navigation returns to the top (user-requested)
 
 Clicking a folder, feed, or the Newsfeed row after scrolling the list far down used to leave the list at the old offset, so the new scope opened mid-feed. The sidebar click handler now resets the list's scroll to the top after rendering the new scope. Re-renders that are not navigation (background refresh, read-state sync, storage events) still preserve the reading position, and the resolver/sort paths are untouched.

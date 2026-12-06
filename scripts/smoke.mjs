@@ -1420,7 +1420,9 @@ console.log('Telegram channel scraping → articles (telegram.mjs)');
         <div class="message_video_play js-message_video_play"></div><time class="message_video_duration js-message_video_duration">0:21</time></a>`, '2026-11-07T09:30:00+00:00');
   const textMsg = msgHtml(102, `<div class="tgme_widget_message_text js-message_text" dir="auto">Plain announcement<br/>two lines</div>`, '2026-11-06T08:00:00+00:00');
   const photoOnlyMsg = msgHtml(101, `<a class="tgme_widget_message_photo_wrap 9 8" href="https://t.me/demochan/101" style="width:400px;background-image:url('https://cdn4.telesco.pe/file/solo.jpg')"><div class="tgme_widget_message_photo" style="padding-top:75%"></div></a>`, '2026-11-05T07:00:00+00:00');
-  const gifMsg = msgHtml(99, `<a class="tgme_widget_message_video_player blured js-message_video_player" href="https://t.me/demochan/99"><i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn4.telesco.pe/file/gifthumb.jpg')"></i><video src="https://cdn4.telesco.pe/file/gif.mp4?token=looping" class="tgme_widget_message_video blured js-message_video_blured" muted=""></video><div class="tgme_widget_message_video_wrap" style="width:720px;padding-top:133.33333333%"><video src="https://cdn4.telesco.pe/file/gif.mp4?token=looping" class="tgme_widget_message_video js-message_video" width="100%" height="100%"></video></div><div class="message_video_play js-message_video_play"></div><time class="message_video_duration js-message_video_duration">0:01</time></a>`, '2026-11-04T09:00:00+00:00');
+  const gifMsg = msgHtml(99, `<a class="tgme_widget_message_video_player js-message_video_player" href="https://t.me/demochan/99"><i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn4.telesco.pe/file/gifthumb.jpg')"></i><div class="tgme_widget_message_video_wrap" style="width:720px;padding-top:133.33333333%"><video src="https://cdn4.telesco.pe/file/gif.mp4?token=looping" class="tgme_widget_message_video js-message_video" width="100%" height="100%" autoplay loop muted></video></div><div class="message_video_play js-message_video_play"></div><time class="message_video_duration js-message_video_duration">0:01</time></a>`, '2026-11-04T09:00:00+00:00');
+  const bluredVideoMsg = msgHtml(97, `<a class="tgme_widget_message_video_player blured js-message_video_player" href="https://t.me/demochan/97"><i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn4.telesco.pe/file/blurthumb.jpg')"></i><video src="https://cdn4.telesco.pe/file/blur.mp4?token=expiring" class="tgme_widget_message_video blured js-message_video_blured" muted=""></video><div class="tgme_widget_message_video_wrap" style="width:352px;padding-top:133.33333333%"><video src="https://cdn4.telesco.pe/file/blur.mp4?token=expiring" class="tgme_widget_message_video js-message_video" width="100%" height="100%"></video></div><div class="message_video_play js-message_video_play"></div><time class="message_video_duration js-message_video_duration">0:31</time></a>`, '2026-11-02T04:00:00+00:00');
+  const replyMsg = msgHtml(96, `<a class="tgme_widget_message_reply user-color-default" href="https://t.me/demochan/95"><i class="tgme_widget_message_reply_thumb" style="background-image:url('https://cdn4.telesco.pe/file/replythumb.jpg')"></i><div class="tgme_widget_message_author accent_color"><span class="tgme_widget_message_author_name" dir="auto">Demo Channel</span></div><div class="tgme_widget_message_text js-message_reply_text" dir="auto">the quoted original text</div></a><div class="tgme_widget_message_text js-message_text" dir="auto">the actual reply text</div>`, '2026-11-01T03:00:00+00:00');
   const webpageMsg = msgHtml(100, `<div class="tgme_widget_message_text js-message_text" dir="auto">read this</div>
         <a class="tgme_widget_message_link_preview" href="https://example.com/story">
           <div class="link_preview_site_name accent_color" dir="auto">Example News</div>
@@ -1437,12 +1439,12 @@ console.log('Telegram channel scraping → articles (telegram.mjs)');
     <meta property="og:image" content="https://cdn4.telesco.pe/file/avatar.jpg">
     </head><body><div class="tgme_container"><section class="tgme_channel_history js-message_history">
     <div class="tgme_widget_message_centered js-messages_more_wrap"><a href="/s/demochan?before=98" class="tme_messages_more js-messages_more" data-before="98"></a></div>
-    ${albumMsg}${videoMsg}${textMsg}${photoOnlyMsg}${gifMsg}${webpageMsg}${forwardedMsg}${serviceMsg}
+    ${albumMsg}${videoMsg}${textMsg}${photoOnlyMsg}${gifMsg}${webpageMsg}${forwardedMsg}${bluredVideoMsg}${replyMsg}${serviceMsg}
     </section></div></body></html>`;
   const page = tg.tgParsePage(pageHtml);
   ok(page.title === 'Demo Channel' && page.description === 'A channel for tests' && page.image === 'https://cdn4.telesco.pe/file/avatar.jpg', 'og channel meta (title/description/avatar) captured');
   ok(page.moreBefore === 98, 'the more-link data-before drives pagination');
-  ok(page.messages.length === 7, `seven real messages parsed, the service message is skipped (${page.messages.length})`);
+  ok(page.messages.length === 9, `nine real messages parsed, the service message is skipped (${page.messages.length})`);
   const m104 = page.messages.find((m) => m.id === 104);
   ok(m104.channel === 'demochan' && m104.link === 'https://t.me/s/demochan/104', 'message ids, channel, and the /s/ web-preview permalink come from data-post');
   ok(m104.date === Date.parse('2026-11-08T10:00:00+00:00'), 'message time comes from the <time datetime> attribute');
@@ -1451,7 +1453,11 @@ console.log('Telegram channel scraping → articles (telegram.mjs)');
   const m103 = page.messages.find((m) => m.id === 103);
   ok(m103.videos.length === 1 && m103.videos[0].thumb === 'https://cdn4.telesco.pe/file/vthumb.jpg' && m103.videos[0].duration === '0:21', 'video thumbs and durations are captured');
   const m99 = page.messages.find((m) => m.id === 99);
-  ok(m99.videos.length === 1 && m99.videos[0].gif === true && m99.videos[0].src === 'https://cdn4.telesco.pe/file/gif.mp4?token=looping' && m99.videos[0].duration === '0:01', `a GIF player emits the real video once — the blurred backdrop layer is skipped (${m99.videos.length})`);
+  ok(m99.videos.length === 1 && m99.videos[0].gif === true && m99.videos[0].src === 'https://cdn4.telesco.pe/file/gif.mp4?token=looping' && m99.videos[0].duration === '0:01', `an autoplaying loop is detected as a GIF (${m99.videos.length})`);
+  const m97 = page.messages.find((m) => m.id === 97);
+  ok(m97.videos.length === 1 && m97.videos[0].gif === false && m97.videos[0].src === 'https://cdn4.telesco.pe/file/blur.mp4?token=expiring' && m97.videos[0].duration === '0:31', `a blurred preview video is not a GIF and its backdrop layer is skipped (${m97.videos.length})`);
+  const m96 = page.messages.find((m) => m.id === 96);
+  ok(m96.textHtml.includes('the actual reply text') && !m96.textHtml.includes('the quoted original text'), 'a reply keeps its own text, not the quoted message');
   const m100 = page.messages.find((m) => m.id === 100);
   ok(m100.webpage?.href === 'https://example.com/story' && m100.webpage?.title === 'A big story' && m100.webpage?.site === 'Example News' && m100.webpage?.description === 'What happened, in short', 'link previews carry site/title/description/href');
   ok(m100.webpage?.photo === 'https://cdn4.telesco.pe/file/lp.jpg', 'the preview image is pulled out of the background-image style');
@@ -1477,6 +1483,11 @@ console.log('Telegram channel scraping → articles (telegram.mjs)');
   ok(a99.title === 'GIF', 'a gif-only message titles itself GIF');
   ok((a99.content.match(/<video/g) || []).length === 1 && /autoplay loop muted playsinline/.test(a99.content) && /poster="https:\/\/cdn4\.telesco\.pe\/file\/gifthumb\.jpg"/.test(a99.content), 'the gif embeds exactly once as a silent autoplaying loop with the poster');
   ok(fetchModTg.sanitize(a99.content).includes('autoplay loop muted playsinline'), 'the gif autoplay attrs survive the sanitizer');
+  const a97 = tg.tgMessageToArticle(m97, { now: NOW });
+  ok(a97.title === 'Video (0:31)', `a blurred preview video gets a video title, not GIF (${a97.title})`);
+  ok(/<video controls preload="metadata" poster="https:\/\/cdn4\.telesco\.pe\/file\/blurthumb\.jpg" src="https:\/\/cdn4\.telesco\.pe\/file\/blur\.mp4\?token=expiring"><\/video>/.test(a97.content), 'a blurred preview video embeds once with controls, never as an autoplaying GIF');
+  const a96 = tg.tgMessageToArticle(m96, { now: NOW });
+  ok(a96.title === 'the actual reply text' && a96.content.includes('the actual reply text') && !a96.content.includes('the quoted original text'), 'a reply article is built from the reply text, not the quoted message');
   const a101 = tg.tgMessageToArticle(page.messages.find((m) => m.id === 101), { now: NOW });
   ok(a101.title === 'Photo' && a101.summary === 'Photo', 'a photo with no caption still has a title');
   const a100 = tg.tgMessageToArticle(m100, { now: NOW });

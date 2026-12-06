@@ -101,7 +101,7 @@ export function tgParsePage(html) {
         id,
         channel,
         date: Number.isNaN(parsedDate) ? null : parsedDate,
-        textHtml: el.querySelector('.tgme_widget_message_text')?.innerHTML.trim() || '',
+        textHtml: el.querySelector('.tgme_widget_message_text:not(.js-message_reply_text)')?.innerHTML.trim() || '',
         photos: [],
         videos: [],
         stickers: [],
@@ -129,14 +129,14 @@ export function tgParsePage(html) {
           thumb,
           src,
           duration: stripTgHtml(wrap.querySelector('.message_video_duration')?.textContent || '').slice(0, 12),
-          gif: wrap.classList.contains('blured') || !!wrap.querySelector('.js-message_video_blured'),
+          gif: v.hasAttribute('autoplay') || v.hasAttribute('loop'),
         });
       }
       for (const player of el.querySelectorAll('.tgme_widget_message_video_player')) {
         if (player.querySelector('.tgme_widget_message_video:not(.blured):not(.js-message_video_blured)')) continue;
         const thumb = absUrl(bgUrl(player.querySelector('.tgme_widget_message_video_thumb')?.getAttribute('style')));
         const duration = stripTgHtml(player.querySelector('.message_video_duration')?.textContent || '').slice(0, 12);
-        if (thumb || duration) msg.videos.push({ thumb, src: null, duration, gif: player.classList.contains('blured') });
+        if (thumb || duration) msg.videos.push({ thumb, src: null, duration, gif: false });
       }
       for (const rv of el.querySelectorAll('video.js-message_roundvideo, .js-message_roundvideo')) {
         const player = rv.closest('[class*="roundvideo_player"]') || el;
